@@ -1,0 +1,4 @@
+@tailwind base;@tailwind components;@tailwind utilities;
+:root{--font-noto:"Noto Sans Myanmar"}
+*{box-sizing:border-box}body{background:linear-gradient(135deg,#fff7fb 0%,#f7f5ff 48%,#f0fbff 100%);color:#30283b}
+button,input,textarea{font:inherit}.glass{background:rgba(255,255,255,.78);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.9);box-shadow:0 8px 30px rgba(100,70,120,.07)}
