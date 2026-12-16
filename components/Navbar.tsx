@@ -1,6 +1,91 @@
-"use client";
-import Link from "next/link";import {useEffect,useState} from "react";import {createBrowserClient} from "@supabase/ssr";import {BookOpen,Library,Shield,LogIn,LogOut,Sparkles} from "lucide-react";
-export default function Navbar(){const [user,setUser]=useState<any>(null);const [role,setRole]=useState("customer");
- useEffect(()=>{const url=process.env.NEXT_PUBLIC_SUPABASE_URL,key=process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;if(!url||!key)return;const s=createBrowserClient(url,key);s.auth.getUser().then(async({data})=>{setUser(data.user);if(data.user){const {data:p}=await s.from("profiles").select("role").eq("id",data.user.id).maybeSingle();setRole(p?.role??"customer");}});const {data:{subscription}}=s.auth.onAuthStateChange((_e,session)=>setUser(session?.user??null));return()=>subscription.unsubscribe();},[]);
- async function logout(){const s=createBrowserClient(process.env.NEXT_PUBLIC_SUPABASE_URL!,process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);await s.auth.signOut();location.href="/";}
- return <header className="sticky top-0 z-40 border-b border-white/70 bg-white/75 backdrop-blur-xl"><nav className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3"><Link href="/" className="flex items-center gap-2 font-black tracking-tight text-violet-800"><span className="rounded-xl bg-gradient-to-br from-pink-200 to-violet-200 p-2"><Sparkles size={19}/></span><span className="text-lg">DeluluMumu</span></Link><div className="flex flex-wrap items-center justify-end gap-2 text-sm"><Link className="rounded-xl px-3 py-2 hover:bg-pink-50" href="/#public"><BookOpen className="mr-1 inline" size={15}/>Public Novels</Link>{user&&<Link className="rounded-xl px-3 py-2 hover:bg-violet-50" href="/workspace"><Library className="mr-1 inline" size={15}/>My Workspace</Link>}{user&&role==="admin"&&<Link className="rounded-xl px-3 py-2 hover:bg-sky-50" href="/admin"><Shield className="mr-1 inline" size={15}/>Admin Panel</Link>}{user?<button onClick={logout} className="rounded-xl bg-violet-100 px-3 py-2 font-semibold text-violet-800"><LogOut className="mr-1 inline" size={15}/>Logout</button>:<Link href="/login" className="rounded-xl bg-violet-700 px-3 py-2 font-semibold text-white"><LogIn className="mr-1 inline" size={15}/>Member Login</Link>}</div></nav></header>}
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { createBrowserClient } from '@supabase/ssr';
+import { BookOpen, Shield, LogOut, LayoutDashboard } from 'lucide-react';
+
+export default function Navbar() {
+  const router = useRouter();
+  const [role, setRole] = useState<'admin' | 'customer' | null>(null);
+  const [email, setEmail] = useState<string>('');
+
+  const supabase = createBrowserClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+  );
+
+  useEffect(() => {
+    async function fetchProfile() {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
+      setEmail(user.email || '');
+
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('role')
+        .eq('id', user.id)
+        .single();
+
+      if (profile) setRole(profile.role);
+    }
+    fetchProfile();
+  }, [supabase]);
+
+  async function handleLogout() {
+    await supabase.auth.signOut();
+    router.push('/login');
+    router.refresh();
+  }
+
+  return (
+    <nav className="sticky top-0 z-40 bg-white/80 backdrop-blur-md border-b border-pink-100">
+      <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
+        <Link href="/dashboard" className="flex items-center gap-2 font-bold text-xl text-cyan-600">
+          <BookOpen className="w-6 h-6 text-pink-500" />
+          <span>DeluluMumu</span>
+        </Link>
+
+        <div className="flex items-center gap-3">
+          <Link
+            href="/dashboard"
+            className="flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-cyan-600 px-3 py-1.5 rounded-xl hover:bg-cyan-50 transition"
+          >
+            <LayoutDashboard className="w-4 h-4" />
+            <span>Dashboard</span>
+          </Link>
+
+          <Link
+            href="/public"
+            className="text-sm font-medium text-slate-600 hover:text-cyan-600 px-3 py-1.5 rounded-xl hover:bg-cyan-50 transition"
+          >
+            Public Novels
+          </Link>
+
+          {/* Admin Role ဖြစ်မှသာ Admin Panel ခလုတ်ကို ပြသမည် */}
+          {role === 'admin' && (
+            <Link
+              href="/admin"
+              className="flex items-center gap-1.5 text-sm font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-3 py-1.5 rounded-xl transition"
+            >
+              <Shield className="w-4 h-4" />
+              <span>Admin Panel</span>
+            </Link>
+          )}
+
+          {email && (
+            <button
+              onClick={handleLogout}
+              className="flex items-center gap-1 text-xs font-medium text-rose-600 hover:bg-rose-50 px-3 py-1.5 rounded-xl transition"
+              title={email}
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Logout</span>
+            </button>
+          )}
+        </div>
+      </div>
+    </nav>
+  );
+}
