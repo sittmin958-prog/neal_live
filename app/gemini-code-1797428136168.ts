@@ -1,91 +1,292 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { createBrowserClient } from '@supabase/ssr';
-import { BookOpen, Shield, LogOut, LayoutDashboard } from 'lucide-react';
+import Navbar from '@/components/Navbar';
+import { Plus, Trash2, BookOpen, Lock, Globe, AlertCircle, Key } from 'lucide-react';
 
-export default function Navbar() {
-  const router = useRouter();
-  const [role, setRole] = useState<'admin' | 'customer' | null>(null);
-  const [email, setEmail] = useState<string>('');
+interface Profile {
+  id: string;
+  email: string;
+  role: 'admin' | 'customer';
+  novel_quota: number;
+  novels_created: number;
+  gemini_api_key: string | null;
+}
+
+interface Novel {
+  id: string;
+  title: string;
+  description: string | null;
+  visibility: 'public' | 'private';
+  created_at: string;
+}
+
+export default function DashboardPage() {
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [novels, setNovels] = useState<Novel[]>([]);
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [visibility, setVisibility] = useState<'private' | 'public'>('private');
+  const [apiKey, setApiKey] = useState('');
+  const [savingKey, setSavingKey] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
   const supabase = createBrowserClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
   );
 
-  useEffect(() => {
-    async function fetchProfile() {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
-      setEmail(user.email || '');
+  const loadDashboard = useCallback(async () => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
 
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('role')
-        .eq('id', user.id)
-        .single();
+    const [{ data: prof }, { data: myNovels }] = await Promise.all([
+      supabase.from('profiles').select('*').eq('id', user.id).single(),
+      supabase
+        .from('novels')
+        .select('id, title, description, visibility, created_at')
+        .eq('author_id', user.id)
+        .order('created_at', { ascending: false }),
+    ]);
 
-      if (profile) setRole(profile.role);
+    if (prof) {
+      setProfile(prof);
+      setApiKey(prof.gemini_api_key || '');
     }
-    fetchProfile();
+    setNovels(myNovels || []);
   }, [supabase]);
 
-  async function handleLogout() {
-    await supabase.auth.signOut();
-    router.push('/login');
-    router.refresh();
+  useEffect(() => {
+    loadDashboard();
+  }, [loadDashboard]);
+
+  const isAdmin = profile?.role === 'admin';
+  const remainingQuota = profile
+    ? isAdmin
+      ? Infinity
+      : Math.max(0, profile.novel_quota - profile.novels_created)
+    : 0;
+  const isQuotaExhausted = !isAdmin && remainingQuota <= 0;
+
+  async function handleSaveApiKey(e: React.FormEvent) {
+    e.preventDefault();
+    if (!profile) return;
+    setSavingKey(true);
+    await supabase
+      .from('profiles')
+      .update({ gemini_api_key: apiKey.trim() || null })
+      .eq('id', profile.id);
+    setSavingKey(false);
+    alert('Gemini API Key သိမ်းဆည်းပြီးပါပြီ။');
+  }
+
+  async function handleCreateNovel(e: React.FormEvent) {
+    e.preventDefault();
+    if (!profile || isQuotaExhausted) return;
+    setCreating(true);
+    setErrorMsg('');
+
+    const { error } = await supabase.from('novels').insert({
+      author_id: profile.id,
+      user_id: profile.id,
+      title: title.trim(),
+      description: description.trim() || null,
+      visibility,
+      is_public: visibility === 'public',
+    });
+
+    setCreating(false);
+    if (error) {
+      setErrorMsg(error.message);
+      return;
+    }
+
+    setTitle('');
+    setDescription('');
+    loadDashboard();
+  }
+
+  async function handleDeleteNovel(novelId: string, novelTitle: string) {
+    const confirmed = confirm(
+      `"${novelTitle}" ကို ဖျက်မှာ သေချာပါသလား?\n(သတိပြုရန်: Novel ဖျက်လိုက်သော်လည်း အသုံးပြုပြီးသား Quota ပြန်လည်ရရှိမည် မဟုတ်ပါ)`
+    );
+    if (!confirmed) return;
+
+    const { error } = await supabase.from('novels').delete().eq('id', novelId);
+    if (error) {
+      alert(error.message);
+      return;
+    }
+    loadDashboard();
   }
 
   return (
-    <nav className="sticky top-0 z-40 bg-white/80 backdrop-blur-md border-b border-pink-100">
-      <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
-        <Link href="/dashboard" className="flex items-center gap-2 font-bold text-xl text-cyan-600">
-          <BookOpen className="w-6 h-6 text-pink-500" />
-          <span>DeluluMumu</span>
-        </Link>
+    <div className="min-h-screen bg-gradient-to-b from-cyan-50/50 via-white to-pink-50/40">
+      <Navbar />
 
-        <div className="flex items-center gap-3">
-          <Link
-            href="/dashboard"
-            className="flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-cyan-600 px-3 py-1.5 rounded-xl hover:bg-cyan-50 transition"
+      <main className="max-w-6xl mx-auto p-6 space-y-8">
+        {/* Quota & API Key Bar */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="bg-white rounded-2xl p-5 border border-cyan-100 shadow-sm flex items-center justify-between">
+            <div>
+              <p className="text-xs font-medium text-slate-400 uppercase">Novel Creation Quota</p>
+              <p className="text-2xl font-bold text-slate-800 mt-1">
+                {isAdmin ? (
+                  <span className="text-purple-600">Unlimited (∞)</span>
+                ) : (
+                  <>
+                    လက်ကျန် <span className="text-cyan-600">{remainingQuota}</span> ပုဒ်
+                    <span className="text-xs font-normal text-slate-400 ml-2">
+                      (အသုံးပြုပြီး {profile?.novels_created ?? 0} / {profile?.novel_quota ?? 5})
+                    </span>
+                  </>
+                )}
+              </p>
+              <p className="text-xs text-slate-400 mt-1">Novel ၁ ပုဒ်လျှင် အများဆုံး Chapter 500 အထိ ထည့်နိုင်သည်</p>
+            </div>
+          </div>
+
+          <form
+            onSubmit={handleSaveApiKey}
+            className="bg-white rounded-2xl p-5 border border-pink-100 shadow-sm space-y-2"
           >
-            <LayoutDashboard className="w-4 h-4" />
-            <span>Dashboard</span>
-          </Link>
+            <label className="text-xs font-semibold text-slate-600 flex items-center gap-1.5">
+              <Key className="w-3.5 h-3.5 text-pink-500" />
+              <span>Personal Gemini API Key (ဘာသာပြန်ရန်)</span>
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="password"
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder="AIzaSy..."
+                className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-cyan-400 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={savingKey}
+                className="bg-pink-500 hover:bg-pink-600 text-white px-4 py-2 rounded-xl text-xs font-semibold transition"
+              >
+                {savingKey ? 'Saving...' : 'Save Key'}
+              </button>
+            </div>
+          </form>
+        </div>
 
-          <Link
-            href="/public"
-            className="text-sm font-medium text-slate-600 hover:text-cyan-600 px-3 py-1.5 rounded-xl hover:bg-cyan-50 transition"
-          >
-            Public Novels
-          </Link>
+        {/* Create New Novel Section */}
+        <div className="bg-white rounded-2xl p-6 border border-cyan-100 shadow-sm">
+          <h2 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
+            <Plus className="w-5 h-5 text-cyan-500" /> Novel အသစ်ဖန်တီးရန်
+          </h2>
 
-          {/* Admin Role ဖြစ်မှသာ Admin Panel ခလုတ်ကို ပြသမည် */}
-          {role === 'admin' && (
-            <Link
-              href="/admin"
-              className="flex items-center gap-1.5 text-sm font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-3 py-1.5 rounded-xl transition"
-            >
-              <Shield className="w-4 h-4" />
-              <span>Admin Panel</span>
-            </Link>
-          )}
+          {isQuotaExhausted ? (
+            <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-sm flex items-start gap-3">
+              <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold">သင်၏ Novel Quota ပြည့်သွားပါပြီ ({profile?.novels_created}/{profile?.novel_quota})။</p>
+                <p className="text-xs mt-1">
+                  Novel အသစ် ထပ်မံဖန်တီးလိုပါက Admin ထံ ဆက်သွယ်၍ Quota တိုးပေးရန် တောင်းဆိုပါ။
+                </p>
+              </div>
+            </div>
+          ) : (
+            <form onSubmit={handleCreateNovel} className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <input
+                  type="text"
+                  required
+                  placeholder="Novel ခေါင်းစဉ်"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  className="md:col-span-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm focus:border-cyan-400 focus:outline-none"
+                />
+                <select
+                  value={visibility}
+                  onChange={(e) => setVisibility(e.target.value as 'private' | 'public')}
+                  className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm bg-white focus:border-cyan-400 focus:outline-none"
+                >
+                  <option value="private">Private (မိမိသာ မြင်ရမည်)</option>
+                  <option value="public">Public (Login ဝင်ထားသူများ ဖတ်နိုင်မည်)</option>
+                </select>
+              </div>
 
-          {email && (
-            <button
-              onClick={handleLogout}
-              className="flex items-center gap-1 text-xs font-medium text-rose-600 hover:bg-rose-50 px-3 py-1.5 rounded-xl transition"
-              title={email}
-            >
-              <LogOut className="w-4 h-4" />
-              <span>Logout</span>
-            </button>
+              <textarea
+                rows={2}
+                placeholder="အကျဉ်းချုပ် (Optional)"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 px-4 py-2 text-sm focus:border-cyan-400 focus:outline-none"
+              />
+
+              {errorMsg && <p className="text-xs text-red-500">{errorMsg}</p>}
+
+              <button
+                type="submit"
+                disabled={creating}
+                className="bg-cyan-500 hover:bg-cyan-600 text-white font-semibold px-6 py-2.5 rounded-xl text-sm transition disabled:opacity-50"
+              >
+                {creating ? 'ဖန်တီးနေသည်...' : 'Novel ဖန်တီးမည် (Quota 1 ခု အသုံးပြုမည်)'}
+              </button>
+            </form>
           )}
         </div>
-      </div>
-    </nav>
+
+        {/* My Novels List */}
+        <div className="space-y-4">
+          <h2 className="text-lg font-bold text-slate-800">ကျွန်ုပ်၏ Novel များ ({novels.length})</h2>
+          {novels.length === 0 ? (
+            <p className="text-sm text-slate-400 bg-white p-8 rounded-2xl border border-slate-100 text-center">
+              Novel မရှိသေးပါ။ အပေါ်တွင် Novel အသစ်စတင်ဖန်တီးနိုင်ပါသည်။
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {novels.map((novel) => (
+                <div
+                  key={novel.id}
+                  className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm flex flex-col justify-between space-y-4"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span
+                        className={`inline-flex items-center gap-1 text-xs px-2.5 py-0.5 rounded-full font-medium ${
+                          novel.visibility === 'public'
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {novel.visibility === 'public' ? <Globe className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
+                        {novel.visibility === 'public' ? 'Public' : 'Private'}
+                      </span>
+                      <button
+                        onClick={() => handleDeleteNovel(novel.id, novel.title)}
+                        className="text-slate-400 hover:text-red-500 p-1 rounded-lg transition"
+                        title="Delete Novel (Quota ပြန်မရပါ)"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <h3 className="font-bold text-slate-800 line-clamp-1">{novel.title}</h3>
+                    <p className="text-xs text-slate-500 mt-1 line-clamp-2">
+                      {novel.description || 'အကျဉ်းချုပ် မရှိပါ'}
+                    </p>
+                  </div>
+
+                  <Link
+                    href={`/novels/${novel.id}`}
+                    className="w-full text-center bg-cyan-50 hover:bg-cyan-100 text-cyan-700 font-semibold py-2 rounded-xl text-xs transition flex items-center justify-center gap-1.5"
+                  >
+                    <BookOpen className="w-4 h-4" />
+                    <span>Workspace & Chapters ဖွင့်မည်</span>
+                  </Link>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </main>
+    </div>
   );
 }
